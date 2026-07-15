@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AI Placement Prep Copilot</title>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    .skill-pill { display: inline-block; padding: 3px 11px; border-radius: 99px; font-size: 12px; margin: 3px 2px; font-weight: 500; }
+  </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+const API = 'http://localhost:8000';
+
+// ============================================================
+// Shared / utility components
+// ============================================================
+
+function MatchCircle({ pct }) {
+  const r = 45;
+  const circ = 2 * Math.PI * r;
+  const offset = circ - (pct / 100) * circ;
+  const color = pct >= 70 ? '#16a34a' : pct >= 40 ? '#d97706' : '#dc2626';
+  return (
+    <svg width="120" height="120" viewBox="0 0 120 120">
+      <circle cx="60" cy="60" r={r} fill="none" stroke="#e5e7eb" strokeWidth="10"/>
+      <circle cx="60" cy="60" r={r} fill="none" stroke={color} strokeWidth="10"
+        strokeDasharray={circ} strokeDashoffset={offset}
+        transform="rotate(-90 60 60)" strokeLinecap="round"
+        style={{ transition: 'stroke-dashoffset 0.8s ease' }}/>
+      <text x="60" y="64" textAnchor="middle" fontSize="22" fontWeight="bold" fill={color}>{pct}%</text>
+      <text x="60" y="80" textAnchor="middle" fontSize="11" fill="#9ca3af">match</text>
+    </svg>
+  );
+}
+
+function SkillPill({ skill, type }) {
+  const cls = {
+    matched: 'bg-green-100 text-green-800',
+    missing: 'bg-red-100  text-red-800',
+    bonus:   'bg-blue-100 text-blue-800',
+  }[type] || 'bg-gray-100 text-gray-700';
+  return <span className={`skill-pill ${cls}`}>{skill}</span>;
+}
+
+function ScoreBar({ label, score }) {
+  const color = score >= 7 ? 'bg-green-500' : score >= 5 ? 'bg-yellow-500' : 'bg-red-400';
+  return (
+    <div className="flex items-center gap-3 mb-2">
+      <span className="text-xs text-gray-500 w-24 capitalize">{label}</span>
+      <div className="flex-1 bg-gray-100 rounded-full h-2">
+        <div className={`h-2 rounded-full ${color} transition-all duration-500`}
+          style={{ width: `${score * 10}%` }}/>
+      </div>
+      <span className="text-xs font-bold text-gray-700 w-5 text-right">{score}</span>
+    </div>
+  );
+}
+
+function ErrorBox({ msg }) {
+  return msg ? (
+    <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-lg">{msg}</div>
+  ) : null;
+}
+
+// ============================================================
+// Tab 1 — Analyze
+// ============================================================
+
+function AnalyzeTab({ onResult, setParentJd }) {
+  const [company,     setCompany]     = useState('');
+  const [role,        setRole]        = useState('');
+  const [jdText,      setJdText]      = useState('');
+  const [resumeText,  setResumeText]  = useState('');
+  const [useFile,     setUseFile]     = useState(false);
+  const [pdfFile,     setPdfFile]     = useState(null);
+  const [loading,     setLoading]     = useState(false);
+  const [error,       setError]       = useState('');
+  const fileRef = useRef();
+
+  async function handleSubmit() {
+    setError('');
+    if (!jdText.trim())                    return setError('Job description is required.');
+    if (!useFile && !resumeText.trim())    return setError('Resume text is required.');
+    if (useFile && !pdfFile)               return setError('Please upload a resume PDF.');
+
+    setLoading(true);
+    try {
+      let res;
+      if (useFile) {
+        const fd = new FormData();
+        fd.append('jd_text',    jdText);
+        fd.append('company',    company || 'Unknown');
+        fd.append('role',       role    || 'Unknown');
+        fd.append('resume_pdf', pdfFile);
+        res = await fetch(`${API}/api/analyze/pdf`, { method: 'POST', body: fd });
+      } else {
+        res = await fetch(`${API}/api/analyze`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jd_text: jdText, resume_text: resumeText, company, role }),
+        });
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Server error ${res.status}`);
+      }
+      const data = await res.json();
+      setParentJd(jdText);
+      onResult(data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5 max-w-2xl mx-auto">
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5">
+        <h2 className="font-semibold text-gray-800">Job Details</h2>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1 uppercase tracking-wide">Company</label>
+            <input className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-400 focus:outline-none"
+              placeholder="e.g. Google" value={company} onChange={e => setCompany(e.target.value)}/>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1 uppercase tracking-wide">Role</label>
+            <input className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-400 focus:outline-none"
+              placeholder="e.g. SWE Intern" value={role} onChange={e => setRole(e.target.value)}/>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-gray-500 mb-1 uppercase tracking-wide">
+            Job Description <span className="text-red-500 normal-case">*</span>
+          </label>
+          <textarea
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-400 focus:outline-none h-44 resize-none"
+            placeholder="Paste the full job description here..." value={jdText}
+            onChange={e => setJdText(e.target.value)}/>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold text-gray-800">
+            Resume <span className="text-red-500 font-normal text-sm">*</span>
+          </h2>
+          <div className="flex rounded-lg border border-gray-300 overflow-hidden text-xs font-medium">
+            <button type="button" onClick={() => setUseFile(false)}
+              className={`px-3 py-1.5 transition-colors ${!useFile ? 'bg-indigo-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+              Paste Text
+            </button>
+            <button type="button" onClick={() => setUseFile(true)}
+              className={`px-3 py-1.5 transition-colors ${useFile ? 'bg-indigo-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+              Upload PDF
+            </button>
+          </div>
+        </div>
+
+        {!useFile ? (
+          <textarea
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-400 focus:outline-none h-44 resize-none"
+            placeholder="Paste your resume text here..." value={resumeText}
+            onChange={e => setResumeText(e.target.value)}/>
+        ) : (
+          <div
+            onClick={() => fileRef.current.click()}
+            className="border-2 border-dashed border-gray-300 rounded-xl p-10 text-center cursor-pointer hover:border-indigo-400 transition-colors">
+            <input ref={fileRef} type="file" accept=".pdf" className="hidden"
+              onChange={e => setPdfFile(e.target.files[0])}/>
+            {pdfFile ? (
+              <div>
+                <div className="text-2xl mb-1">📄</div>
+                <div className="text-sm font-medium text-indigo-600">{pdfFile.name}</div>
+                <div className="text-xs text-gray-400 mt-1">Click to change</div>
+              </div>
+            ) : (
+              <div>
+                <div className="text-3xl mb-2">📎</div>
+                <div className="text-sm text-gray-500">Click to upload your resume PDF</div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <ErrorBox msg={error}/>
+
+      <button type="button" onClick={handleSubmit} disabled={loading}
+        className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold py-3 rounded-xl transition-colors flex items-center justify-center gap-2">
+        {loading
+          ? <><svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+            </svg> Analyzing your fit...</>
+          : '🔍 Analyze My Fit'}
+      </button>
+    </div>
+  );
+}
+
+// ============================================================
+// Tab 2 — Gap Results
+// ============================================================
+
+function GapTab({ result, jdText, onGenerateQuestions }) {
+  const [loading, setLoading] = useState(false);
+  const [error,   setError]   = useState('');
+
+  if (!result) return (
+    <div className="text-center text-gray-400 py-24">
+      <div className="text-5xl mb-4">📊</div>
+      <p className="text-sm">Run an analysis from the Analyze tab to see your results.</p>
+    </div>
+  );
+
+  const { gap } = result;
+  const verdictText  = gap.match_percentage >= 70 ? 'Strong Match' : gap.match_percentage >= 40 ? 'Partial Match' : 'Weak Match';
+  const verdictColor = gap.match_percentage >= 70 ? 'text-green-700' : gap.match_percentage >= 40 ? 'text-yellow-700' : 'text-red-700';
+  const jdEmpty      = gap.jd_skill_count === 0;
+
+  // Use gap skills if any; fall back to matched skills; then bonus skills
+  const skillsToAsk = gap.missing.length > 0
+    ? gap.missing
+    : gap.matched.length > 0
+      ? gap.matched.slice(0, 10)
+      : gap.bonus.slice(0, 10);
+
+  const btnLabel = gap.missing.length > 0
+    ? `🎤 Practice the ${gap.missing.length} gap${gap.missing.length > 1 ? 's' : ''}`
+    : '🎤 Generate Interview Questions';
+
+  async function handleGenerate() {
+    if (!skillsToAsk.length) return;
+    setError('');
+    setLoading(true);
+    try {
+      const res = await fetch(`${API}/api/questions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ missing_skills: skillsToAsk, jd_context: jdText, count: 8 }),
+      });
+      if (!res.ok) throw new Error(`Server error ${res.status}`);
+      const data = await res.json();
+      onGenerateQuestions(data.questions);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-5">
+
+      {/* JD extraction warning */}
+      {jdEmpty && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-5 py-4 text-sm text-amber-800">
+          ⚠️ <strong>No technical skills were detected in the job description.</strong> The JD may use
+          non-standard terminology, or may be too brief. Try pasting a more detailed JD.
+          Interview questions will be generated from your resume skills instead.
+        </div>
+      )}
+
+      {/* Score card */}
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex items-center gap-8">
+        <MatchCircle pct={gap.match_percentage}/>
+        <div className="flex-1">
+          <div className={`text-2xl font-bold ${verdictColor}`}>{verdictText}</div>
+          <div className="text-sm text-gray-500 mt-1">
+            {gap.matched.length} of {gap.jd_skill_count} required skills found on your resume
+          </div>
+          {gap.bonus.length > 0 && (
+            <div className="text-sm text-blue-600 mt-0.5">+{gap.bonus.length} bonus skills beyond the JD</div>
+          )}
+          {skillsToAsk.length > 0 && (
+            <div className="mt-4">
+              <button onClick={handleGenerate} disabled={loading}
+                className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors">
+                {loading ? '⏳ Generating questions...' : btnLabel}
+              </button>
+            </div>
+          )}
+          <ErrorBox msg={error}/>
+        </div>
+      </div>
+
+      {gap.missing.length > 0 && (
+        <div className="bg-white rounded-xl border border-red-100 shadow-sm p-5">
+          <h3 className="text-sm font-semibold text-red-700 mb-3">⚠️ Missing from your resume ({gap.missing.length})</h3>
+          <div>{gap.missing.map(s => <SkillPill key={s} skill={s} type="missing"/>)}</div>
+        </div>
+      )}
+
+      {gap.matched.length > 0 && (
+        <div className="bg-white rounded-xl border border-green-100 shadow-sm p-5">
+          <h3 className="text-sm font-semibold text-green-700 mb-3">✅ On your resume ({gap.matched.length})</h3>
+          <div>{gap.matched.map(s => <SkillPill key={s} skill={s} type="matched"/>)}</div>
+        </div>
+      )}
+
+      {gap.bonus.length > 0 && (
+        <div className="bg-white rounded-xl border border-blue-100 shadow-sm p-5">
+          <h3 className="text-sm font-semibold text-blue-700 mb-3">⭐ Bonus skills ({gap.bonus.length})</h3>
+          <p className="text-xs text-gray-400 mb-2">You have these beyond what the JD asked — good talking points!</p>
+          <div>{gap.bonus.map(s => <SkillPill key={s} skill={s} type="bonus"/>)}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
+// Tab 3 — Interview Practice
+// ============================================================
+
+function InterviewTab({ questions }) {
+  const [selected,    setSelected]    = useState(null);
+  const [answer,      setAnswer]      = useState('');
+  const [evaluation,  setEvaluation]  = useState(null);
+  const [loading,     setLoading]     = useState(false);
+  const [listening,   setListening]   = useState(false);
+  const [error,       setError]       = useState('');
+  const recRef = useRef(null);
+
+  if (!questions || questions.length === 0) return (
+    <div className="text-center text-gray-400 py-24">
+      <div className="text-5xl mb-4">💬</div>
+      <p className="text-sm">Generate questions from the Gap Results tab first.</p>
+    </div>
+  );
+
+  function select(q) {
+    setSelected(q);
+    setAnswer('');
+    setEvaluation(null);
+    setError('');
+  }
+
+  function toggleSpeech() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { alert('Speech recognition is only available in Chrome / Edge.'); return; }
+    if (listening) {
+      recRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const rec = new SR();
+    rec.continuous     = true;
+    rec.interimResults = false;
+    rec.onresult = e => {
+      const text = Array.from(e.results).map(r => r[0].transcript).join(' ');
+      setAnswer(prev => (prev ? prev + ' ' : '') + text);
+    };
+    rec.onend = () => setListening(false);
+    rec.start();
+    recRef.current = rec;
+    setListening(true);
+  }
+
+  async function handleEvaluate() {
+    if (!answer.trim()) return;
+    setError('');
+    setLoading(true);
+    try {
+      const res = await fetch(`${API}/api/evaluate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: selected.question, answer, gap_skill: selected.gap_skill }),
+      });
+      if (!res.ok) throw new Error(`Server error ${res.status}`);
+      setEvaluation(await res.json());
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const verdictStyle = {
+    strong:     'bg-green-100  text-green-800',
+    adequate:   'bg-yellow-100 text-yellow-800',
+    needs_work: 'bg-orange-100 text-orange-800',
+    poor:       'bg-red-100    text-red-800',
+  };
+
+  const typeStyle = {
+    conceptual:  'bg-purple-100 text-purple-700',
+    practical:   'bg-teal-100   text-teal-700',
+    experience:  'bg-amber-100  text-amber-700',
+  };
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <p className="text-xs text-gray-400 font-medium uppercase tracking-wide">
+        {questions.length} questions targeting your skill gaps — click one to practice
+      </p>
+
+      <div className="space-y-2">
+        {questions.map((q, i) => (
+          <div key={i} onClick={() => select(q)}
+            className={`cursor-pointer rounded-xl border p-4 transition-all
+              ${selected === q ? 'border-indigo-400 bg-indigo-50 shadow-sm' : 'border-gray-200 bg-white hover:border-indigo-300'}`}>
+            <div className="flex items-start gap-3">
+              <div className="flex flex-col gap-1 shrink-0 mt-0.5">
+                <span className="text-xs font-semibold bg-red-100 text-red-700 px-2 py-0.5 rounded-full">{q.gap_skill}</span>
+                <span className={`text-xs px-2 py-0.5 rounded-full ${typeStyle[q.type] || 'bg-gray-100 text-gray-600'}`}>{q.type}</span>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-gray-800 leading-snug">{q.question}</p>
+                {q.why_asked && <p className="text-xs text-gray-400 mt-1">💡 {q.why_asked}</p>}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {selected && (
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 space-y-4">
+          <div className="bg-indigo-50 rounded-lg px-4 py-3 text-sm font-medium text-indigo-900 leading-snug">
+            {selected.question}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <label className="text-sm font-medium text-gray-700">Your Answer</label>
+              <button type="button" onClick={toggleSpeech}
+                className={`text-xs px-3 py-1 rounded-full border transition-colors
+                  ${listening
+                    ? 'bg-red-100 border-red-300 text-red-700 animate-pulse'
+                    : 'bg-gray-100 border-gray-300 text-gray-600 hover:bg-gray-200'}`}>
+                {listening ? '🔴 Stop' : '🎤 Speak'}
+              </button>
+            </div>
+            <textarea
+              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:ring-2 focus:ring-indigo-400 focus:outline-none h-32 resize-none"
+              placeholder="Type or speak your answer here..." value={answer}
+              onChange={e => setAnswer(e.target.value)}/>
+          </div>
+
+          <ErrorBox msg={error}/>
+
+          <button onClick={handleEvaluate} disabled={loading || !answer.trim()}
+            className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold py-2.5 rounded-lg transition-colors text-sm">
+            {loading ? '⏳ Evaluating...' : '📊 Evaluate My Answer'}
+          </button>
+
+          {evaluation && (
+            <div className="border-t border-gray-100 pt-5 space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="text-4xl font-bold text-gray-800 leading-none">
+                  {evaluation.overall_score}
+                  <span className="text-lg text-gray-400 font-normal">/10</span>
+                </div>
+                <span className={`text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wide
+                  ${verdictStyle[evaluation.verdict] || 'bg-gray-100 text-gray-700'}`}>
+                  {(evaluation.verdict || '').replace('_', ' ')}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                {Object.entries(evaluation.scores || {}).map(([k, v]) => (
+                  <ScoreBar key={k} label={k} score={v}/>
+                ))}
+              </div>
+
+              {evaluation.strengths?.length > 0 && (
+                <div>
+                  <div className="text-xs font-semibold text-green-700 uppercase tracking-wide mb-2">✅ Strengths</div>
+                  <ul className="space-y-1.5">
+                    {evaluation.strengths.map((s, i) => (
+                      <li key={i} className="flex gap-2 text-sm text-gray-700">
+                        <span className="text-green-500 mt-0.5">•</span>{s}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {evaluation.improvements?.length > 0 && (
+                <div>
+                  <div className="text-xs font-semibold text-orange-700 uppercase tracking-wide mb-2">⚠️ Improve</div>
+                  <ul className="space-y-1.5">
+                    {evaluation.improvements.map((s, i) => (
+                      <li key={i} className="flex gap-2 text-sm text-gray-700">
+                        <span className="text-orange-400 mt-0.5">•</span>{s}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {evaluation.ideal_answer_hints?.length > 0 && (
+                <div className="bg-blue-50 border border-blue-100 rounded-lg p-4">
+                  <div className="text-xs font-semibold text-blue-700 uppercase tracking-wide mb-2">
+                    💡 What a strong answer covers
+                  </div>
+                  <ul className="space-y-1.5">
+                    {evaluation.ideal_answer_hints.map((s, i) => (
+                      <li key={i} className="flex gap-2 text-sm text-blue-800">
+                        <span className="mt-0.5">→</span>{s}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {evaluation.model_answer && (
+                <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                  <div className="text-xs font-semibold text-green-700 uppercase tracking-wide mb-2">
+                    ✍️ Model Answer
+                  </div>
+                  <p className="text-sm text-green-900 leading-relaxed">{evaluation.model_answer}</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
+// Tab 4 — History
+// ============================================================
+
+function HistoryTab() {
+  const [entries,  setEntries]  = useState([]);
+  const [patterns, setPatterns] = useState([]);
+  const [loading,  setLoading]  = useState(true);
+  const [error,    setError]    = useState('');
+
+  async function loadData() {
+    setLoading(true);
+    setError('');
+    try {
+      const [h, p] = await Promise.all([
+        fetch(`${API}/api/history`).then(r => r.json()),
+        fetch(`${API}/api/history/patterns`).then(r => r.json()),
+      ]);
+      setEntries(h.entries || []);
+      setPatterns(p.recurring_gaps || []);
+    } catch {
+      setError('Could not load history. Is the backend running?');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadData(); }, []);
+
+  async function handleDelete(id) {
+    if (!confirm('Delete this entry?')) return;
+    await fetch(`${API}/api/history/${id}`, { method: 'DELETE' });
+    loadData();
+  }
+
+  if (loading) return <div className="text-center py-24 text-gray-400 text-sm">Loading history...</div>;
+  if (error)   return <div className="text-center py-16"><ErrorBox msg={error}/></div>;
+
+  if (entries.length === 0) return (
+    <div className="text-center text-gray-400 py-24">
+      <div className="text-5xl mb-4">📋</div>
+      <p className="text-sm">No analyses yet. Run one from the Analyze tab to start tracking.</p>
+    </div>
+  );
+
+  const maxCount = patterns[0]?.count || 1;
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-6">
+      {patterns.length > 0 && (
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+          <h3 className="font-semibold text-gray-800 mb-0.5">🔁 Recurring Skill Gaps</h3>
+          <p className="text-xs text-gray-400 mb-5">Skills missing most often across all your JD analyses</p>
+          <div className="space-y-2.5">
+            {patterns.map(g => (
+              <div key={g.skill} className="flex items-center gap-3">
+                <span className="text-xs text-gray-600 w-36 truncate capitalize" title={g.skill}>{g.skill}</span>
+                <div className="flex-1 bg-gray-100 rounded-full h-6 overflow-hidden">
+                  <div className="h-6 bg-red-400 rounded-full flex items-center px-2 transition-all duration-700"
+                    style={{ width: `${Math.max((g.count / maxCount) * 100, 10)}%` }}>
+                    <span className="text-white text-xs font-bold whitespace-nowrap">{g.count}×</span>
+                  </div>
+                </div>
+                <span className="text-xs text-gray-400 w-10 text-right">{g.percentage}%</span>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-gray-400 mt-4">
+            These are the gaps to prioritize — fix them and you improve across multiple applications at once.
+          </p>
+        </div>
+      )}
+
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+          <h3 className="font-semibold text-gray-800">All Analyses <span className="text-gray-400 font-normal">({entries.length})</span></h3>
+          <button onClick={loadData} className="text-xs text-indigo-600 hover:underline">↻ Refresh</button>
+        </div>
+        <div className="divide-y divide-gray-50">
+          {entries.map(e => (
+            <div key={e.id} className="px-5 py-4 hover:bg-gray-50 transition-colors">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-gray-800 text-sm">{e.company}</span>
+                    <span className="text-gray-300">·</span>
+                    <span className="text-gray-600 text-sm truncate">{e.role}</span>
+                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full
+                      ${e.match_percentage >= 70 ? 'bg-green-100 text-green-700'
+                      : e.match_percentage >= 40 ? 'bg-yellow-100 text-yellow-700'
+                      : 'bg-red-100 text-red-700'}`}>
+                      {e.match_percentage}%
+                    </span>
+                  </div>
+                  <div className="text-xs text-gray-400 mt-1">
+                    {new Date(e.date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                  </div>
+                  {e.missing_skills.length > 0 && (
+                    <div className="mt-1.5">
+                      <span className="text-xs text-red-500 font-medium">{e.missing_skills.length} gap{e.missing_skills.length > 1 ? 's' : ''}: </span>
+                      <span className="text-xs text-gray-500">
+                        {e.missing_skills.slice(0, 6).join(', ')}
+                        {e.missing_skills.length > 6 && ` +${e.missing_skills.length - 6} more`}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <button onClick={() => handleDelete(e.id)}
+                  className="text-xs text-gray-300 hover:text-red-500 transition-colors shrink-0 mt-0.5">
+                  ✕
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// Tab 5 — DSA Practice
+// ============================================================
+
+function ProblemRow({ p }) {
+  const diffColor = {
+    Easy:   'text-green-700 bg-green-50 border-green-200',
+    Medium: 'text-yellow-700 bg-yellow-50 border-yellow-200',
+    Hard:   'text-red-700 bg-red-50 border-red-200',
+  };
+  return (
+    <a href={p.url} target="_blank" rel="noopener noreferrer"
+      className="flex items-center gap-3 px-5 py-3.5 hover:bg-gray-50 transition-colors group">
+      <span className="text-xs font-bold text-gray-400 w-10 shrink-0">#{p.lc_number}</span>
+      <span className="text-sm font-medium text-gray-800 flex-1 min-w-0 truncate group-hover:text-indigo-700 transition-colors">
+        {p.name}
+      </span>
+      <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border shrink-0
+        ${diffColor[p.difficulty] || 'text-gray-600 bg-gray-50 border-gray-200'}`}>
+        {p.difficulty}
+      </span>
+      <span className="text-indigo-400 text-sm shrink-0">↗</span>
+    </a>
+  );
+}
+
+function DSATab({ result, company, jdText }) {
+  const [data,     setData]    = useState(null);
+  const [loading,  setLoading] = useState(false);
+  const [error,    setError]   = useState('');
+
+  const gapSkills = result?.gap?.missing || [];
+  const role      = result?.role || '';
+
+  const allGapProblems = data
+    ? Object.values(data.problems_by_topic || {}).flat()
+    : [];
+  const countByDiff = (d) => allGapProblems.filter(p => p.difficulty === d).length;
+
+  async function load() {
+    setError('');
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({
+        skills:  gapSkills.join(','),
+        company: company || '',
+        role:    role    || '',
+        jd:      (jdText || '').slice(0, 600),   // brief context for LLM
+      });
+      const res = await fetch(`${API}/api/problems?${params}`);
+      if (!res.ok) throw new Error(`Server error ${res.status}`);
+      setData(await res.json());
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (!result) return (
+    <div className="text-center text-gray-400 py-24">
+      <div className="text-5xl mb-4">💻</div>
+      <p className="text-sm">Run a gap analysis first — DSA problems will be matched to your skill gaps and company.</p>
+    </div>
+  );
+
+  const companyLabel = data?.company_matched || company || '';
+
+  return (
+    <div className="max-w-3xl mx-auto space-y-5">
+
+      {/* Header */}
+      <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="font-semibold text-gray-800">DSA Practice Problems</h3>
+            <p className="text-xs text-gray-400 mt-1">
+              Gap-based practice + {companyLabel ? `${companyLabel} previous year questions` : 'company-specific questions if company is known'}
+            </p>
+            {gapSkills.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-3">
+                {gapSkills.slice(0, 8).map(s => (
+                  <span key={s} className="text-xs bg-red-50 text-red-700 border border-red-100 px-2 py-0.5 rounded-full capitalize">{s}</span>
+                ))}
+                {gapSkills.length > 8 && <span className="text-xs text-gray-400">+{gapSkills.length - 8} more</span>}
+              </div>
+            )}
+          </div>
+          <button type="button" onClick={load} disabled={loading}
+            className="shrink-0 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors">
+            {loading ? '⏳ Loading...' : data ? '🔄 Refresh' : '🚀 Load Problems'}
+          </button>
+        </div>
+        <ErrorBox msg={error}/>
+      </div>
+
+      {/* ── Section 1: Company Questions (curated or AI-selected) ── */}
+      {data && data.company_problems?.length > 0 && (
+        <div>
+          <div className="flex items-center gap-2 mb-3">
+            <div className="h-px flex-1 bg-gray-200"/>
+            <span className="text-xs font-bold text-purple-700 uppercase tracking-wider px-2">
+              🏢 {companyLabel} — {data.ai_suggested ? 'AI-Selected Practice' : 'Previously Asked'}
+            </span>
+            <div className="h-px flex-1 bg-gray-200"/>
+          </div>
+          <div className="bg-white rounded-xl border border-purple-200 shadow-sm overflow-hidden">
+            <div className="px-5 py-3 bg-purple-50 border-b border-purple-100 flex items-center justify-between">
+              <div>
+                <h4 className="font-semibold text-purple-800 text-sm">
+                  {data.ai_suggested
+                    ? `Recommended for ${companyLabel} interviews`
+                    : `Frequently Asked at ${companyLabel}`}
+                </h4>
+                {data.ai_suggested && (
+                  <p className="text-xs text-purple-400 mt-0.5">
+                    AI-selected from our verified problem bank based on this company's interview style
+                  </p>
+                )}
+              </div>
+              <span className="text-xs text-purple-400 shrink-0 ml-3">{data.company_problems.length} problems</span>
+            </div>
+            <div className="divide-y divide-gray-50">
+              {data.company_problems.map((p, i) => <ProblemRow key={i} p={p}/>)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Loading state for AI selection */}
+      {loading && company && (
+        <div className="bg-purple-50 border border-purple-100 rounded-xl px-5 py-4 text-sm text-purple-700 flex items-center gap-2">
+          <svg className="animate-spin h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+          </svg>
+          Looking up {company} interview patterns…
+        </div>
+      )}
+
+      {/* ── Section 2: Gap-based practice ── */}
+      {data && Object.keys(data.problems_by_topic || {}).length > 0 && (
+        <div>
+          <div className="flex items-center gap-2 mb-3">
+            <div className="h-px flex-1 bg-gray-200"/>
+            <span className="text-xs font-bold text-indigo-700 uppercase tracking-wider px-2">
+              📚 Practice by Skill Gap
+            </span>
+            <div className="h-px flex-1 bg-gray-200"/>
+          </div>
+
+          {/* Difficulty stats */}
+          {allGapProblems.length > 0 && (
+            <div className="grid grid-cols-3 gap-3 mb-4">
+              {['Easy','Medium','Hard'].map(d => {
+                const count = countByDiff(d);
+                const cls = { Easy: 'border-green-200 bg-green-50 text-green-700', Medium: 'border-yellow-200 bg-yellow-50 text-yellow-700', Hard: 'border-red-200 bg-red-50 text-red-700' }[d];
+                return (
+                  <div key={d} className={`rounded-xl border p-3 text-center ${cls}`}>
+                    <div className="text-2xl font-bold">{count}</div>
+                    <div className="text-xs">{d}</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="space-y-4">
+            {Object.entries(data.problems_by_topic).map(([topic, probs]) => (
+              <div key={topic} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+                <div className="px-5 py-3 bg-gray-50 border-b border-gray-100 flex items-center justify-between">
+                  <h4 className="font-semibold text-gray-800 text-sm">{topic}</h4>
+                  <span className="text-xs text-gray-400">{probs.length} problems</span>
+                </div>
+                <div className="divide-y divide-gray-50">
+                  {probs.map((p, i) => <ProblemRow key={i} p={p}/>)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {data && allGapProblems.length === 0 && !data.company_problems?.length && !loading && (
+        <div className="text-center text-gray-400 py-12 text-sm">No problems found. Try running the analysis again.</div>
+      )}
+    </div>
+  );
+}
+
+
+// ============================================================
+// Root App
+// ============================================================
+
+function App() {
+  const [tab,       setTab]       = useState('analyze');
+  const [result,    setResult]    = useState(null);
+  const [questions, setQuestions] = useState([]);
+  const [jdText,    setJdText]    = useState('');
+  const [company,   setCompany]   = useState('');
+
+  function handleResult(data) {
+    setResult(data);
+    setCompany(data.company || '');
+    setTab('gap');
+  }
+
+  function handleQuestions(qs) {
+    setQuestions(qs);
+    setTab('interview');
+  }
+
+  const tabs = [
+    { key: 'analyze',   label: '🔍 Analyze' },
+    { key: 'gap',       label: '📊 Gap Results' },
+    { key: 'interview', label: '💬 Interview Prep' },
+    { key: 'dsa',       label: '💻 DSA Practice' },
+    { key: 'history',   label: '📋 History' },
+  ];
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      {/* Sticky header + tab bar */}
+      <div className="bg-white border-b border-gray-200 sticky top-0 z-10">
+        <div className="max-w-3xl mx-auto px-4">
+          <div className="flex items-center gap-3 py-4">
+            <div className="text-2xl">🎯</div>
+            <div>
+              <h1 className="text-base font-bold text-gray-900 leading-tight">AI Placement Prep Copilot</h1>
+              <p className="text-xs text-gray-400">Skill gap · Interview prep · Pattern tracking</p>
+            </div>
+          </div>
+          <div className="flex">
+            {tabs.map(t => (
+              <button key={t.key} onClick={() => setTab(t.key)}
+                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap
+                  ${tab === t.key
+                    ? 'border-indigo-600 text-indigo-600'
+                    : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Page content */}
+      <div className="max-w-3xl mx-auto px-4 py-8">
+        {tab === 'analyze'   && <AnalyzeTab   onResult={handleResult}  setParentJd={setJdText}/>}
+        {tab === 'gap'       && <GapTab       result={result}          jdText={jdText}         onGenerateQuestions={handleQuestions}/>}
+        {tab === 'interview' && <InterviewTab questions={questions}/>}
+        {tab === 'dsa'       && <DSATab       result={result} company={company} jdText={jdText}/>}
+        {tab === 'history'   && <HistoryTab/>}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
